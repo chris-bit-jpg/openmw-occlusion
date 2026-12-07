@@ -263,6 +263,37 @@ namespace
     std::chrono::steady_clock::time_point g_lastLog = std::chrono::steady_clock::now();
     bool g_keyWasDown = false;
 
+    // Diagnostics: proves the hooks are being called and shows which cameras
+    // they see, independent of the main-camera match.
+    unsigned long long g_calls[4] = {};
+    unsigned long long g_callsSinceCheck = 0;
+    std::chrono::steady_clock::time_point g_lastDiag = std::chrono::steady_clock::now();
+    std::vector<std::pair<const osg::Camera*, std::string>> g_camsSeen;
+
+    void noteCall(int which, osgUtil::CullVisitor* cv)
+    {
+        ++g_calls[which];
+        if ((++g_callsSinceCheck & 1023) != 0)
+            return;
+        const osg::Camera* cam = cv->getCurrentCamera();
+        bool known = false;
+        for (auto& c : g_camsSeen)
+            known |= c.first == cam;
+        if (!known && g_camsSeen.size() < 32)
+        {
+            g_camsSeen.emplace_back(cam, cam ? cam->getName() : std::string("<null>"));
+            logf("diag: camera seen %p name='%s' cullMask=0x%x renderOrder=%d", (const void*)cam,
+                g_camsSeen.back().second.c_str(), cam ? cam->getCullMask() : 0u, cam ? (int)cam->getRenderOrder() : -1);
+        }
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration<double>(now - g_lastDiag).count() >= 10.0)
+        {
+            logf("diag: hook calls transform=%llu group=%llu geode=%llu drawable=%llu, main camera %s", g_calls[0],
+                g_calls[1], g_calls[2], g_calls[3], g_mainCam ? "matched" : "NOT matched");
+            g_lastDiag = now;
+        }
+    }
+
     bool isMainCamera(const osg::Camera* cam)
     {
         if (!cam)
@@ -471,6 +502,7 @@ namespace
 
     void h_applyTransform(osgUtil::CullVisitor* cv, osg::Transform& n)
     {
+        noteCall(0, cv);
         if (enterMain(cv) && shouldTest(cv, n) && isOccluded(cv, n.getBound()))
             return;
         o_applyTransform(cv, n);
@@ -478,6 +510,7 @@ namespace
 
     void h_applyGroup(osgUtil::CullVisitor* cv, osg::Group& n)
     {
+        noteCall(1, cv);
         if (enterMain(cv) && shouldTest(cv, n) && isOccluded(cv, n.getBound()))
             return;
         o_applyGroup(cv, n);
@@ -485,6 +518,7 @@ namespace
 
     void h_applyGeode(osgUtil::CullVisitor* cv, osg::Geode& n)
     {
+        noteCall(2, cv);
         if (enterMain(cv) && shouldTest(cv, n) && isOccluded(cv, n.getBound()))
             return;
         o_applyGeode(cv, n);
@@ -492,6 +526,7 @@ namespace
 
     void h_applyDrawable(osgUtil::CullVisitor* cv, osg::Drawable& d)
     {
+        noteCall(3, cv);
         if (enterMain(cv))
         {
             if (shouldTest(cv, d) && isOccluded(cv, d.getBound()))
