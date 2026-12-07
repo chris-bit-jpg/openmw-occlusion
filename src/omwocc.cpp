@@ -170,7 +170,7 @@ namespace
         }
     };
 
-    std::unordered_map<const osg::Geometry*, std::unique_ptr<MeshCache>> g_meshCache;
+    std::unordered_map<const osg::Geometry*, std::shared_ptr<MeshCache>> g_meshCache;
 
     // Opaque check along the node path + drawable. Alpha-tested meshes (trees,
     // fences) must never be occluders: OpenMW's shader visitor turns
@@ -194,19 +194,19 @@ namespace
         return true;
     }
 
-    MeshCache* getMesh(const osg::Geometry* g)
+    std::shared_ptr<MeshCache> getMesh(const osg::Geometry* g)
     {
         auto it = g_meshCache.find(g);
         const osg::Array* va = g->getVertexArray();
         unsigned rev = va ? va->getModifiedCount() : 0;
         if (it != g_meshCache.end())
         {
-            MeshCache* m = it->second.get();
+            const std::shared_ptr<MeshCache>& m = it->second;
             if (m->geom.get() == g && m->revision == rev)
                 return m->usable ? m : nullptr;
             g_meshCache.erase(it);
         }
-        auto m = std::make_unique<MeshCache>();
+        auto m = std::make_shared<MeshCache>();
         m->geom = g;
         m->revision = rev;
         auto* v3 = dynamic_cast<const osg::Vec3Array*>(va);
@@ -220,9 +220,8 @@ namespace
             const size_t nTris = m->tris.size() / 3;
             m->usable = nTris > 0 && nTris <= (size_t)g_cfg.occluderMaxTrianglesPerMesh;
         }
-        MeshCache* raw = m.get();
-        g_meshCache.emplace(g, std::move(m));
-        return raw->usable ? raw : nullptr;
+        g_meshCache.emplace(g, m);
+        return m->usable ? m : nullptr;
     }
 
     void pruneMeshCache()
@@ -241,14 +240,13 @@ namespace
     // ------------------------------------------------------------------
     struct Occluder
     {
-        MeshCache* mesh;
+        std::shared_ptr<MeshCache> mesh;
         osg::Matrixf world;
         float dist;
     };
 
     MaskedOcclusionCulling* g_moc = nullptr;
     const osg::Camera* g_mainCam = nullptr;
-    std::unordered_map<const osg::Camera*, bool> g_camIsMain;
     unsigned g_frame = ~0u;
     bool g_active = false; // mask valid for this frame
     osg::Matrixd g_invView;
@@ -294,33 +292,25 @@ namespace
         }
     }
 
+    DWORD g_mainThread = 0;
+
+    // 0.1.3 log: the viewer camera IS named "SceneCam", but it is unnamed while
+    // the main menu runs, so a cached "not main" verdict hid it in 0.1.1/0.1.2.
+    // A second unnamed camera with its own graphics context also exists and may
+    // be culled on another thread, so match by name only and stay on one thread.
     bool isMainCamera(const osg::Camera* cam)
     {
         if (!cam)
             return false;
         if (cam == g_mainCam)
-            return true;
-        auto it = g_camIsMain.find(cam);
-        if (it != g_camIsMain.end())
-            return it->second;
-        // POTI's build leaves the viewer camera unnamed (0.1.2 diagnostics saw
-        // only '', ReflectionCamera, RefractionCamera, ShadowCamera, SkyCamera).
-        // So identify it by structure: the viewer's master camera owns a
-        // graphics context, is not inside the scene graph (no parents) and
-        // culls the 3D scene (Mask_Scene + Mask_Static + Mask_Terrain).
-        constexpr unsigned kSceneBits = (1u << 14) | Mask_Static | Mask_Terrain;
-        const std::string& name = cam->getName();
-        bool main = name == "SceneCam"
-            || (name.empty() && cam->getGraphicsContext() != nullptr && cam->getNumParents() == 0
-                && (cam->getCullMask() & kSceneBits) == kSceneBits);
-        g_camIsMain.emplace(cam, main);
-        if (main)
-        {
-            g_mainCam = cam;
-            logf("main scene camera found (%p) name='%s' cullMask=0x%x renderOrder=%d", (const void*)cam,
-                name.c_str(), cam->getCullMask(), (int)cam->getRenderOrder());
-        }
-        return main;
+            return GetCurrentThreadId() == g_mainThread;
+        if (cam->getName() != "SceneCam")
+            return false;
+        g_mainCam = cam;
+        g_mainThread = GetCurrentThreadId();
+        logf("main scene camera found (%p) thread=%lu cullMask=0x%x", (const void*)cam, g_mainThread,
+            cam->getCullMask());
+        return true;
     }
 
     void flushStats()
@@ -338,8 +328,6 @@ namespace
         g_stats = {};
         g_lastLog = now;
         pruneMeshCache();
-        g_camIsMain.clear();
-        g_mainCam = nullptr;
     }
 
     void beginFrame(osgUtil::CullVisitor* cv)
@@ -402,8 +390,11 @@ namespace
     unsigned pathMask(osgUtil::CullVisitor* cv)
     {
         unsigned m = 0;
+        // Most nodes keep OSG's default mask 0xffffffff, which says nothing
+        // and would set every "never touch" bit. Only OpenMW's explicit masks count.
         for (const osg::Node* n : cv->getNodePath())
-            m |= n->getNodeMask();
+            if (n->getNodeMask() != 0xffffffffu)
+                m |= n->getNodeMask();
         return m;
     }
 
@@ -461,7 +452,8 @@ namespace
 
     bool shouldTest(osgUtil::CullVisitor* cv, const osg::Node& node)
     {
-        const unsigned m = pathMask(cv) | node.getNodeMask();
+        const unsigned own = node.getNodeMask();
+        const unsigned m = pathMask(cv) | (own != 0xffffffffu ? own : 0u);
         return (m & kOccludeeMasks) && !(m & kNeverTouchMasks);
     }
 
@@ -476,7 +468,8 @@ namespace
         if (!bs.valid() || bs.radius() < g_cfg.occluderMinRadius)
             return;
 
-        const unsigned m = pathMask(cv) | d.getNodeMask();
+        const unsigned own = d.getNodeMask();
+        const unsigned m = pathMask(cv) | (own != 0xffffffffu ? own : 0u);
         if (!(m & kOccluderMasks) || (m & (kNeverTouchMasks | Mask_Actor | Mask_Object)))
             return;
 
@@ -491,10 +484,10 @@ namespace
             if (!stateSetIsOpaque(n->getStateSet()))
                 return;
 
-        MeshCache* mesh = getMesh(g);
+        std::shared_ptr<MeshCache> mesh = getMesh(g);
         if (!mesh)
             return;
-        g_capture.push_back({ mesh, osg::Matrixf(mv * g_invView), dist });
+        g_capture.push_back({ std::move(mesh), osg::Matrixf(mv * g_invView), dist });
     }
 
     // ------------------------------------------------------------------
@@ -631,7 +624,7 @@ namespace
         loadConfig();
         logf("omwocc %s loaded. Built against OSG %d.%d.%d, running OSG %s", OMWOCC_VERSION, OPENSCENEGRAPH_MAJOR_VERSION,
             OPENSCENEGRAPH_MINOR_VERSION, OPENSCENEGRAPH_PATCH_VERSION, osgGetVersion());
-        logf("config: enabled=%d mask=%dx%d occluderMinRadius=%.0f maxTris=%d slack=%.0f", g_cfg.enabled,
+        logf("config: enabled=%d toggleKey=%d mask=%dx%d occluderMinRadius=%.0f maxTris=%d slack=%.0f", g_cfg.enabled, g_cfg.toggleKey,
             g_cfg.maskWidth, g_cfg.maskHeight, g_cfg.occluderMinRadius, g_cfg.occluderMaxTriangles, g_cfg.depthSlack);
 
         g_moc = MaskedOcclusionCulling::Create(cpuHasAvx2() ? MaskedOcclusionCulling::AVX2 : MaskedOcclusionCulling::SSE41);
