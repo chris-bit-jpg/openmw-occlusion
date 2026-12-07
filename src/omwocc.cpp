@@ -48,6 +48,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <share.h>
 #include <intrin.h>
 #include <memory>
 #include <string>
@@ -567,7 +568,7 @@ namespace
         DWORD n = GetModuleFileNameW(self, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
         g_dir.assign(buf, n);
         g_dir = g_dir.substr(0, g_dir.find_last_of(L"\\/"));
-        _wfopen_s(&g_log, (g_dir + L"\\omwocc.log").c_str(), L"w");
+        g_log = _wfsopen((g_dir + L"\\omwocc.log").c_str(), L"w", _SH_DENYNO); // readable while the game runs
 
         loadConfig();
         logf("omwocc %s loaded. Built against OSG %d.%d.%d, running OSG %s", OMWOCC_VERSION, OPENSCENEGRAPH_MAJOR_VERSION,

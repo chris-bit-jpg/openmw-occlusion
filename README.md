@@ -15,7 +15,7 @@ game through it. Remove the three files to uninstall.
 
 ## Check it works
 `omwocc.log` next to `openmw.exe` says whether the hooks installed and prints
-per-frame stats every 10 s. F10 toggles culling (set in `omwocc.ini`).
+per-frame stats every 10 s. Insert toggles culling (set in `omwocc.ini`).
 
 ## How it works
 `omwocc-launcher.exe` starts `openmw.exe` suspended and loads `omwocc.dll`
