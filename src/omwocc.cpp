@@ -572,8 +572,8 @@ namespace
         _wfopen_s(&g_log, (g_dir + L"\\omwocc.log").c_str(), L"w");
 
         loadConfig();
-        logf("omwocc %s loaded. Built against OSG %s, running OSG %s", OMWOCC_VERSION, OSG_VERSION_STRING,
-            osgGetVersion());
+        logf("omwocc %s loaded. Built against OSG %d.%d.%d, running OSG %s", OMWOCC_VERSION, OPENSCENEGRAPH_MAJOR_VERSION,
+            OPENSCENEGRAPH_MINOR_VERSION, OPENSCENEGRAPH_PATCH_VERSION, osgGetVersion());
         logf("config: enabled=%d mask=%dx%d occluderMinRadius=%.0f maxTris=%d slack=%.0f", g_cfg.enabled,
             g_cfg.maskWidth, g_cfg.maskHeight, g_cfg.occluderMinRadius, g_cfg.occluderMaxTriangles, g_cfg.depthSlack);
 
