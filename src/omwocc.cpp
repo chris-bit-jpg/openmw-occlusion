@@ -24,8 +24,6 @@
 //
 // Intel Masked Occlusion Culling (Apache 2.0) does the rasterising and testing.
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 
 #include <osg/AlphaFunc>

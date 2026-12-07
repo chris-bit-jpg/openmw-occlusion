@@ -3,6 +3,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-2022
@@ -54,3 +57,15 @@ jobs:
         with:
           name: omwocc
           path: out/
+
+      - name: Publish build to dist branch
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          cd out
+          git init -q -b dist
+          git config user.name "github-actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Build of ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" dist
