@@ -1,0 +1,56 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      VCPKG_TAG: 2026-02-24
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache OpenMW deps
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows
+          key: openmw-vcpkg-${{ env.VCPKG_TAG }}-v1
+
+      - name: Download OpenMW prebuilt deps (same as openmw.exe 73765c58)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force deps | Out-Null
+          cd deps
+          $MANIFEST = "vcpkg-x64-windows-2022-$env:VCPKG_TAG-manifest.txt"
+          curl.exe --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
+          $lines = Get-Content "$MANIFEST"
+          $URL = $lines[0]
+          $split = -split $lines[1]
+          $HASH = $split[0]
+          $FILE = $split[1]
+          curl.exe --fail --retry 3 -L -o "$FILE" "$URL"
+          if ((Get-FileHash "$FILE" -Algorithm SHA512).Hash -ne $HASH) { Write-Error "hash mismatch"; exit 1 }
+          7z x -y "-ovcpkg-x64-windows-2022-$env:VCPKG_TAG" "$FILE" | Out-Null
+          Remove-Item "$FILE"
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOPENMW_DEPS="${{ github.workspace }}/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item build/Release/omwocc.dll, build/Release/omwocc-launcher.exe, omwocc.ini, README.md out/
+          Copy-Item build/_deps/moc-src/license.txt out/LICENSE-MaskedOcclusionCulling-Apache-2.0.txt
+          Copy-Item build/_deps/minhook-src/LICENSE.txt out/LICENSE-MinHook.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omwocc
+          path: out/
