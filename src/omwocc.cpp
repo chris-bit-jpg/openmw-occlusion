@@ -303,12 +303,22 @@ namespace
         auto it = g_camIsMain.find(cam);
         if (it != g_camIsMain.end())
             return it->second;
-        bool main = cam->getName() == "SceneCam";
+        // POTI's build leaves the viewer camera unnamed (0.1.2 diagnostics saw
+        // only '', ReflectionCamera, RefractionCamera, ShadowCamera, SkyCamera).
+        // So identify it by structure: the viewer's master camera owns a
+        // graphics context, is not inside the scene graph (no parents) and
+        // culls the 3D scene (Mask_Scene + Mask_Static + Mask_Terrain).
+        constexpr unsigned kSceneBits = (1u << 14) | Mask_Static | Mask_Terrain;
+        const std::string& name = cam->getName();
+        bool main = name == "SceneCam"
+            || (name.empty() && cam->getGraphicsContext() != nullptr && cam->getNumParents() == 0
+                && (cam->getCullMask() & kSceneBits) == kSceneBits);
         g_camIsMain.emplace(cam, main);
         if (main)
         {
             g_mainCam = cam;
-            logf("main scene camera found (%p)", (const void*)cam);
+            logf("main scene camera found (%p) name='%s' cullMask=0x%x renderOrder=%d", (const void*)cam,
+                name.c_str(), cam->getCullMask(), (int)cam->getRenderOrder());
         }
         return main;
     }
