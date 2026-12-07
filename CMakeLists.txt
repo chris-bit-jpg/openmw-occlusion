@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(omwocc CXX C)
 
-set(OMWOCC_VERSION "0.1.4")
+set(OMWOCC_VERSION "0.1.5")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Same CRT as openmw.exe and the OSG DLLs (/MD, vc143).
