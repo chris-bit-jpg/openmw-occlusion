@@ -530,6 +530,11 @@ namespace
             { "?apply@CullVisitor@osgUtil@@UEAAXAEAVDrawable@osg@@@Z", (void*)&h_applyDrawable,
                 (void**)&o_applyDrawable },
         };
+        // The linker can fold identical functions into one address (in POTI's
+        // osgUtil.dll, apply(Geode&) and apply(Group&) share 0xd3b0). Hook each
+        // address once; the Group detour then also covers Geode, since a Geode
+        // is a Group.
+        std::vector<void*> done;
         for (const HookDef& h : hooks)
         {
             void* target = (void*)GetProcAddress(osgUtil, h.name);
@@ -538,11 +543,19 @@ namespace
                 logf("export not found: %s", h.name);
                 return false;
             }
-            if (MH_CreateHook(target, h.detour, h.original) != MH_OK)
+            if (std::find(done.begin(), done.end(), target) != done.end())
             {
-                logf("MH_CreateHook failed: %s", h.name);
+                logf("skipped %s: same address as an earlier hook (%p)", h.name, target);
+                continue;
+            }
+            const MH_STATUS st = MH_CreateHook(target, h.detour, h.original);
+            if (st != MH_OK)
+            {
+                logf("MH_CreateHook failed (%d): %s", (int)st, h.name);
                 return false;
             }
+            done.push_back(target);
+            logf("hooked %s at %p", h.name, target);
         }
         if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK)
         {
